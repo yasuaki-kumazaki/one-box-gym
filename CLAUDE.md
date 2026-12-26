@@ -29,3 +29,15 @@ LIFF = multiple bookings, My bookings, cancel.
 - Store times in UTC, display in Asia/Tokyo.
 - Never log channel secrets, access tokens or ID tokens. Never commit .env.
 - Branches: feat/, fix/, chore/, docs/; one PR per phase or feature.
+
+## Review checklist (apply in every code review)
+
+- Review only; don't rewrite my code unless I ask.
+- Security: signature verified on the raw body, ID token verified on the server,
+  no secrets or tokens in logs.
+- LINE: reply token used once and quickly, push for anything later,
+  webhook events deduplicated by webhookEventId.
+- Database: transactions where writes belong together, 23P01 (exclusion
+  constraint) handled, no N+1 queries.
+- Tests: point out untested new logic.
+- End with 2–3 questions an interviewer might ask about this code.
