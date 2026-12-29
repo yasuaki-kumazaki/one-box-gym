@@ -35,6 +35,7 @@ const textBody = JSON.stringify({
 
 describe("POST /webhook", () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.restoreAllMocks());
 
   it("echoes a text message when the signature is valid", async () => {
     const res = await post(textBody, sign(textBody));
@@ -67,6 +68,7 @@ describe("POST /webhook", () => {
   });
 
   it("handles events at the same time, so slow replies do not add up", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const event = (replyToken: string) => ({
       type: "message",
       replyToken,
@@ -86,14 +88,16 @@ describe("POST /webhook", () => {
       await vi.advanceTimersByTimeAsync(1500); // EVENT_TIMEOUT in webhook.ts
 
       expect((await responsePromise).status).toBe(200);
+      expect(consoleError.mock.calls).toEqual([
+        ["Failed to handle event", "message", { name: "EventTimeoutError" }],
+        ["Failed to handle event", "message", { name: "EventTimeoutError" }],
+      ]);
     } finally {
       vi.useRealTimers();
     }
   });
 
   describe("error logging", () => {
-    afterEach(() => vi.restoreAllMocks());
-
     it("does not log the error message, which may contain the token", async () => {
       const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
       replyMessage.mockRejectedValueOnce(new TypeError('"Bearer fake-token" is invalid'));
