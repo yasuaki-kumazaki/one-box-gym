@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { cancelBooking, createBooking } from "../src/booking/service.js";
+import { cancelBooking, createBooking, listUserBookings } from "../src/booking/service.js";
 import { db } from "../src/db/index.js";
 import { bookings, users } from "../src/db/schema.js";
 import { at } from "./helpers.js";
@@ -221,5 +221,52 @@ describe("cancelBooking", () => {
     const rows = await db.select().from(bookings);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.status).toBe("confirmed");
+  });
+});
+
+describe("listUserBookings", () => {
+  beforeEach(async () => {
+    await createBooking(userId, at("12:00"), at("13:00"), now);
+    await createBooking(userId, at("10:00"), at("11:00"), now);
+  });
+
+  it("returns the next booking first", async () => {
+    const list = await listUserBookings(userId, now);
+    expect(list.map((b) => b.startAt)).toEqual([at("10:00"), at("12:00")]);
+  });
+
+  it("includes a booking that is still running", async () => {
+    const nowAtTenThirty = at("10:30");
+    const list = await listUserBookings(userId, nowAtTenThirty);
+    expect(list.map((b) => b.startAt)).toEqual([at("10:00"), at("12:00")]);
+  });
+
+  it("leaves out bookings that have ended", async () => {
+    const nowAtEleven = at("11:00");
+    const list = await listUserBookings(userId, nowAtEleven);
+    expect(list.map((b) => b.startAt)).toEqual([at("12:00")]);
+  });
+
+  it("leaves out cancelled bookings", async () => {
+    const [booking] = await db
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(eq(bookings.startAt, at("10:00")));
+    if (!booking) throw new Error("Could not find the test booking");
+
+    await cancelBooking(booking.id, userId, now);
+    const list = await listUserBookings(userId, now);
+    expect(list.map((b) => b.startAt)).toEqual([at("12:00")]);
+  });
+
+  it("leaves out other users' bookings", async () => {
+    const [user] = await db.insert(users).values({ lineUserId: "another_U_test" }).returning();
+    if (!user) throw new Error("Could not create the test user");
+    const anotherUserId = user.id;
+
+    await createBooking(anotherUserId, at("13:00"), at("14:00"), now);
+
+    const list = await listUserBookings(userId, now);
+    expect(list.map((b) => b.startAt)).toEqual([at("10:00"), at("12:00")]);
   });
 });

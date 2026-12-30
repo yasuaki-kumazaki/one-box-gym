@@ -1,4 +1,4 @@
-import { and, DrizzleQueryError, eq, gt } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq, gt } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { rules } from "../config/rules.js";
 import { db } from "../db/index.js";
@@ -90,4 +90,14 @@ export async function cancelBooking(
     if (!cancelled) throw new Error("Cancel returned no row");
     return { ok: true, booking: cancelled };
   });
+}
+
+export async function listUserBookings(userId: string, now: Date) {
+  return await db
+    .select()
+    .from(bookings)
+    .where(
+      and(eq(bookings.userId, userId), eq(bookings.status, "confirmed"), gt(bookings.endAt, now)),
+    )
+    .orderBy(asc(bookings.startAt));
 }
