@@ -18,7 +18,25 @@ AWS Lambda + EventBridge Scheduler (planned), LINE Messaging API, LIFF.
 4. `npm run db:migrate` (creates the tables)
 5. `npm run dev`, then `curl localhost:3000/health`
 
-Run the checks with `npm test`, `npm run lint` and `npm run typecheck`.
+## Run the tests
+
+The booking tests delete all bookings and users, so they use their own database,
+`oneboxgym_test`. Create it once, with the local PostgreSQL running:
+
+```bash
+docker compose exec postgres createdb -U onebox oneboxgym_test
+npm run db:migrate:test
+```
+
+Then run the checks:
+
+```bash
+npm test
+npm run lint
+npm run typecheck
+```
+
+After adding a migration, run `npm run db:migrate:test` again.
 
 ## Development tools
 
