@@ -1,4 +1,4 @@
-import { and, asc, DrizzleQueryError, eq, gt } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq, gt, lt } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { rules } from "../config/rules.js";
 import { db } from "../db/index.js";
@@ -100,4 +100,24 @@ export async function listUserBookings(userId: string, now: Date) {
       and(eq(bookings.userId, userId), eq(bookings.status, "confirmed"), gt(bookings.endAt, now)),
     )
     .orderBy(asc(bookings.startAt));
+}
+
+export async function getAvailability(from: Date, to: Date, now: Date): Promise<Date[]> {
+  const booked = await db
+    .select({ startAt: bookings.startAt, endAt: bookings.endAt })
+    .from(bookings)
+    .where(
+      and(lt(bookings.startAt, to), gt(bookings.endAt, from), eq(bookings.status, "confirmed")),
+    );
+
+  const freeSlots: Date[] = [];
+
+  for (let slot = from; slot < to; slot = addMinutes(slot, rules.slotMinutes)) {
+    const slotEnd = addMinutes(slot, rules.slotMinutes);
+    if (validateBooking(slot, slotEnd, now) !== null) continue;
+    if (booked.some((b) => b.startAt < slotEnd && b.endAt > slot)) continue;
+    freeSlots.push(slot);
+  }
+
+  return freeSlots;
 }

@@ -1,12 +1,23 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { cancelBooking, createBooking, listUserBookings } from "../src/booking/service.js";
+import {
+  cancelBooking,
+  createBooking,
+  getAvailability,
+  listUserBookings,
+} from "../src/booking/service.js";
 import { db } from "../src/db/index.js";
 import { bookings, users } from "../src/db/schema.js";
 import { at } from "./helpers.js";
 
 let userId: string;
 const now = at("08:00");
+
+async function createAnotherUser(): Promise<string> {
+  const [user] = await db.insert(users).values({ lineUserId: "another_U_test" }).returning();
+  if (!user) throw new Error("Could not create the test user");
+  return user.id;
+}
 
 beforeEach(async () => {
   await db.delete(bookings);
@@ -183,9 +194,7 @@ describe("cancelBooking", () => {
   });
 
   it("doesn't cancel someone else's booking", async () => {
-    const [user] = await db.insert(users).values({ lineUserId: "another_U_test" }).returning();
-    if (!user) throw new Error("Could not create the test user");
-    const anotherUserId = user.id;
+    const anotherUserId = await createAnotherUser();
 
     const result = await cancelBooking(bookingId, anotherUserId, now);
     expect(result).toEqual({ ok: false, error: "NOT_FOUND" });
@@ -260,13 +269,66 @@ describe("listUserBookings", () => {
   });
 
   it("leaves out other users' bookings", async () => {
-    const [user] = await db.insert(users).values({ lineUserId: "another_U_test" }).returning();
-    if (!user) throw new Error("Could not create the test user");
-    const anotherUserId = user.id;
+    const anotherUserId = await createAnotherUser();
 
     await createBooking(anotherUserId, at("13:00"), at("14:00"), now);
 
     const list = await listUserBookings(userId, now);
     expect(list.map((b) => b.startAt)).toEqual([at("10:00"), at("12:00")]);
+  });
+});
+
+describe("getAvailability", () => {
+  const from = at("08:00");
+  const to = at("12:00");
+  const nowAtEightTen = at("08:10");
+  let bookingId: string;
+  beforeEach(async () => {
+    const result = await createBooking(userId, at("10:00"), at("11:00"), now);
+    if (!result.ok) throw new Error("Could not create the test booking");
+    bookingId = result.booking.id;
+  });
+
+  it("returns only the free slots", async () => {
+    const results = await getAvailability(from, to, nowAtEightTen);
+    expect(results).toEqual([at("08:30"), at("09:30"), at("11:00"), at("11:30")]);
+  });
+
+  it("ignores cancelled bookings", async () => {
+    await cancelBooking(bookingId, userId, now);
+    const results = await getAvailability(from, to, nowAtEightTen);
+    expect(results).toEqual([
+      at("08:30"),
+      at("09:30"),
+      at("10:00"),
+      at("10:30"),
+      at("11:00"),
+      at("11:30"),
+    ]);
+  });
+
+  it("blocks slots for a booking that started before the period", async () => {
+    const booking = await createBooking(userId, at("07:00"), at("08:30"), at("06:00"));
+    expect(booking.ok).toBe(true);
+
+    const results = await getAvailability(from, to, at("07:30"));
+    expect(results).toEqual([at("08:30"), at("09:30"), at("11:00"), at("11:30")]);
+  });
+
+  it("blocks slots for a booking that ends after the period", async () => {
+    const booking = await createBooking(userId, at("11:30"), at("12:30"), now);
+    expect(booking.ok).toBe(true);
+
+    const results = await getAvailability(from, to, nowAtEightTen);
+    expect(results).toEqual([at("08:30"), at("09:30"), at("11:00")]);
+  });
+
+  it("blocks slots booked by another user", async () => {
+    const anotherUserId = await createAnotherUser();
+    const booking = await createBooking(anotherUserId, at("11:00"), at("12:00"), now);
+    expect(booking.ok).toBe(true);
+
+    const results = await getAvailability(from, to, nowAtEightTen);
+    expect(results).toEqual([at("08:30"), at("09:30")]);
   });
 });
