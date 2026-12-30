@@ -1,6 +1,5 @@
 import { rules } from "../config/rules.js";
-
-const MINUTES_MS = 60_000;
+import { addMinutes, MINUTES_MS } from "../lib/time.js";
 
 export type BookingError =
   "NOT_ON_SLOT" | "INVALID_LENGTH" | "IN_PAST" | "TOO_FAR_AHEAD" | "CLEANING_TIME";
@@ -14,10 +13,6 @@ const japanTime = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-
-function addMinutes(date: Date, minutes: number): Date {
-  return new Date(date.getTime() + minutes * MINUTES_MS);
-}
 
 // Works in UTC too: Japan is a whole number of hours ahead, so :00 and :30 stay the same.
 function isOnSlot(date: Date): boolean {

@@ -1,23 +1,23 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createBooking } from "../src/booking/service.js";
+import { cancelBooking, createBooking } from "../src/booking/service.js";
 import { db } from "../src/db/index.js";
 import { bookings, users } from "../src/db/schema.js";
 import { at } from "./helpers.js";
 
+let userId: string;
+const now = at("08:00");
+
+beforeEach(async () => {
+  await db.delete(bookings);
+  await db.delete(users);
+
+  const [user] = await db.insert(users).values({ lineUserId: "U_test" }).returning();
+  if (!user) throw new Error("Could not create the test user");
+  userId = user.id;
+});
+
 describe("createBooking", () => {
-  let userId: string;
-  const now = at("08:00");
-
-  beforeEach(async () => {
-    await db.delete(bookings);
-    await db.delete(users);
-
-    const [user] = await db.insert(users).values({ lineUserId: "U_test" }).returning();
-    if (!user) throw new Error("Could not create the test user");
-    userId = user.id;
-  });
-
   it("saves a valid booking", async () => {
     const result = await createBooking(userId, at("10:00"), at("11:00"), now);
 
@@ -125,7 +125,7 @@ describe("createBooking", () => {
     expect(rows).toHaveLength(4);
   });
 
-  it("doesn't count past bookings", async () => {
+  it("doesn't count bookings that have already started", async () => {
     await Promise.all([
       createBooking(userId, at("10:00"), at("10:30"), now),
       createBooking(userId, at("10:30"), at("11:00"), now),
@@ -140,5 +140,86 @@ describe("createBooking", () => {
     const rows = await db.select().from(bookings);
     expect(rows).toHaveLength(5);
     expect(rows.filter((r) => r.startAt > later)).toHaveLength(4);
+  });
+});
+
+describe("cancelBooking", () => {
+  let bookingId: string;
+
+  beforeEach(async () => {
+    const result = await createBooking(userId, at("10:00"), at("11:00"), now);
+    if (!result.ok) throw new Error("Could not create the test booking");
+    bookingId = result.booking.id;
+  });
+
+  it("cancels only the chosen booking", async () => {
+    const other = await createBooking(userId, at("12:00"), at("13:00"), now);
+    if (!other.ok) throw new Error("Could not create the second booking");
+
+    const result = await cancelBooking(bookingId, userId, now);
+    expect(result.ok).toBe(true);
+
+    const rows = await db.select().from(bookings);
+    const chosen = rows.find((r) => r.id === bookingId);
+    const untouched = rows.find((r) => r.id === other.booking.id);
+
+    expect(chosen).toMatchObject({ status: "cancelled", cancelledAt: now });
+    expect(untouched).toMatchObject({ status: "confirmed", cancelledAt: null });
+  });
+
+  it("frees the time for a new booking", async () => {
+    await cancelBooking(bookingId, userId, now);
+    const result = await createBooking(userId, at("10:00"), at("11:00"), now);
+    if (!result.ok) throw new Error("Could not create the same booking");
+
+    const rows = await db.select().from(bookings);
+
+    expect(rows).toHaveLength(2);
+    const cancelled = rows.find((r) => r.id === bookingId);
+    const created = rows.find((r) => r.id === result.booking.id);
+
+    expect(cancelled).toMatchObject({ status: "cancelled", cancelledAt: now });
+    expect(created).toMatchObject({ status: "confirmed", cancelledAt: null });
+  });
+
+  it("doesn't cancel someone else's booking", async () => {
+    const [user] = await db.insert(users).values({ lineUserId: "another_U_test" }).returning();
+    if (!user) throw new Error("Could not create the test user");
+    const anotherUserId = user.id;
+
+    const result = await cancelBooking(bookingId, anotherUserId, now);
+    expect(result).toEqual({ ok: false, error: "NOT_FOUND" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("confirmed");
+  });
+
+  it("rejects a booking that is already cancelled", async () => {
+    await cancelBooking(bookingId, userId, now);
+    const result = await cancelBooking(bookingId, userId, now);
+    expect(result).toEqual({ ok: false, error: "NOT_FOUND" });
+  });
+
+  it("allows cancelling exactly 60 minutes before the start", async () => {
+    const nowOnTime = at("09:00");
+
+    const result = await cancelBooking(bookingId, userId, nowOnTime);
+    expect(result.ok).toBe(true);
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: "cancelled", cancelledAt: nowOnTime });
+  });
+
+  it("rejects cancelling 30 minutes before the start", async () => {
+    const nowTooLate = at("09:30");
+
+    const tooLateResult = await cancelBooking(bookingId, userId, nowTooLate);
+    expect(tooLateResult).toEqual({ ok: false, error: "TOO_LATE" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("confirmed");
   });
 });

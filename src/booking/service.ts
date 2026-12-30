@@ -3,11 +3,16 @@ import { randomInt } from "node:crypto";
 import { rules } from "../config/rules.js";
 import { db } from "../db/index.js";
 import { bookings, users } from "../db/schema.js";
+import { addMinutes } from "../lib/time.js";
 import { validateBooking, type BookingError } from "./validate.js";
 
 type CreateBookingResult =
   | { ok: true; booking: typeof bookings.$inferSelect }
   | { ok: false; error: BookingError | "SLOT_TAKEN" | "TOO_MANY_BOOKINGS" };
+
+type CancelBookingResult =
+  | { ok: true; booking: typeof bookings.$inferSelect }
+  | { ok: false; error: "NOT_FOUND" | "TOO_LATE" };
 
 function isOverlapError(error: unknown): boolean {
   return (
@@ -54,4 +59,35 @@ export async function createBooking(
     if (isOverlapError(error)) return { ok: false, error: "SLOT_TAKEN" };
     throw error;
   }
+}
+
+export async function cancelBooking(
+  bookingId: string,
+  userId: string,
+  now: Date,
+): Promise<CancelBookingResult> {
+  const earliestCancellableStart = addMinutes(now, rules.cancelDeadlineMinutes);
+  return await db.transaction(async (tx) => {
+    const [booking] = await tx
+      .select()
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.id, bookingId),
+          eq(bookings.userId, userId),
+          eq(bookings.status, "confirmed"),
+        ),
+      )
+      .for("update");
+    if (!booking) return { ok: false, error: "NOT_FOUND" };
+    if (booking.startAt < earliestCancellableStart) return { ok: false, error: "TOO_LATE" };
+
+    const [cancelled] = await tx
+      .update(bookings)
+      .set({ status: "cancelled", cancelledAt: now })
+      .where(eq(bookings.id, booking.id))
+      .returning();
+    if (!cancelled) throw new Error("Cancel returned no row");
+    return { ok: true, booking: cancelled };
+  });
 }
