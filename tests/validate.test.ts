@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { overlapsCleaning, validateBooking } from "../src/booking/validate.js";
-
-const at = (time: string, day = "10") => new Date(`2027-01-${day}T${time}:00+09:00`);
+import { at } from "./helpers.js";
 
 const now = at("08:10");
 
