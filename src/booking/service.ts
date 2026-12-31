@@ -3,10 +3,18 @@ import { randomInt } from "node:crypto";
 import { rules } from "../config/rules.js";
 import { db } from "../db/index.js";
 import { bookings, users } from "../db/schema.js";
-import { addMinutes } from "../lib/time.js";
+import { addMinutes, MINUTES_MS } from "../lib/time.js";
 import { validateBooking, type BookingError } from "./validate.js";
 
-export type Booking = typeof bookings.$inferSelect;
+// Leaves out doorCode on purpose: only the job that sends it should read it.
+const bookingColumns = {
+  id: bookings.id,
+  startAt: bookings.startAt,
+  endAt: bookings.endAt,
+  status: bookings.status,
+};
+
+export type Booking = Pick<typeof bookings.$inferSelect, keyof typeof bookingColumns>;
 
 type CreateError = BookingError | "SLOT_TAKEN" | "TOO_MANY_BOOKINGS" | "NO_SLOTS";
 
@@ -77,7 +85,7 @@ export async function createBookings(
         endAt: slot.endAt,
         doorCode: randomInt(0, 10_000).toString().padStart(4, "0"),
       }));
-      const created = await tx.insert(bookings).values(rows).returning();
+      const created = await tx.insert(bookings).values(rows).returning(bookingColumns);
       return { ok: true, bookings: created };
     });
   } catch (error: unknown) {
@@ -94,7 +102,7 @@ export async function cancelBooking(
   const earliestCancellableStart = addMinutes(now, rules.cancelDeadlineMinutes);
   return await db.transaction(async (tx) => {
     const [booking] = await tx
-      .select()
+      .select(bookingColumns)
       .from(bookings)
       .where(
         and(
@@ -111,7 +119,7 @@ export async function cancelBooking(
       .update(bookings)
       .set({ status: "cancelled", cancelledAt: now })
       .where(eq(bookings.id, booking.id))
-      .returning();
+      .returning(bookingColumns);
     if (!cancelled) throw new Error("Cancel returned no row");
     return { ok: true, booking: cancelled };
   });
@@ -119,7 +127,7 @@ export async function cancelBooking(
 
 export async function listUserBookings(userId: string, now: Date) {
   return await db
-    .select()
+    .select(bookingColumns)
     .from(bookings)
     .where(
       and(eq(bookings.userId, userId), eq(bookings.status, "confirmed"), gt(bookings.endAt, now)),
@@ -128,6 +136,10 @@ export async function listUserBookings(userId: string, now: Date) {
 }
 
 export async function getAvailability(from: Date, to: Date, now: Date): Promise<Date[]> {
+  const slotMs = rules.slotMinutes * MINUTES_MS;
+  // Round up to the next :00 or :30, because only those times can be booked.
+  const firstSlot = new Date(Math.ceil(from.getTime() / slotMs) * slotMs);
+
   const booked = await db
     .select({ startAt: bookings.startAt, endAt: bookings.endAt })
     .from(bookings)
@@ -137,7 +149,7 @@ export async function getAvailability(from: Date, to: Date, now: Date): Promise<
 
   const freeSlots: Date[] = [];
 
-  for (let slot = from; slot < to; slot = addMinutes(slot, rules.slotMinutes)) {
+  for (let slot = firstSlot; slot < to; slot = addMinutes(slot, rules.slotMinutes)) {
     const slotEnd = addMinutes(slot, rules.slotMinutes);
     if (validateBooking(slot, slotEnd, now) !== null) continue;
     if (booked.some((b) => b.startAt < slotEnd && b.endAt > slot)) continue;

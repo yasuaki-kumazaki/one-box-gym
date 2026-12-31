@@ -153,6 +153,13 @@ describe("createBooking", () => {
     expect(rows).toHaveLength(5);
     expect(rows.filter((r) => r.startAt > later)).toHaveLength(4);
   });
+
+  it("doesn't return the door code", async () => {
+    const result = await createBooking(userId, at("10:00"), at("11:00"), now);
+    if (!result.ok) throw new Error("Could not create the test booking");
+
+    expect(result.booking).not.toHaveProperty("doorCode");
+  });
 });
 
 describe("createBookings", () => {
@@ -269,6 +276,8 @@ describe("cancelBooking", () => {
 
     const result = await cancelBooking(bookingId, userId, now);
     expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("Could not cancel the booking");
+    expect(result.booking).not.toHaveProperty("doorCode");
 
     const rows = await db.select().from(bookings);
     const chosen = rows.find((r) => r.id === bookingId);
@@ -376,6 +385,12 @@ describe("listUserBookings", () => {
     const list = await listUserBookings(userId, now);
     expect(list.map((b) => b.startAt)).toEqual([at("10:00"), at("12:00")]);
   });
+
+  it("doesn't return the door code", async () => {
+    const list = await listUserBookings(userId, now);
+    expect(list).toHaveLength(2);
+    for (const booking of list) expect(booking).not.toHaveProperty("doorCode");
+  });
 });
 
 describe("getAvailability", () => {
@@ -430,6 +445,11 @@ describe("getAvailability", () => {
 
     const results = await getAvailability(from, to, nowAtEightTen);
     expect(results).toEqual([at("08:30"), at("09:30")]);
+  });
+
+  it("returns the next slot boundary when the requested period doesn't start on a :00 or :30", async () => {
+    const results = await getAvailability(nowAtEightTen, to, nowAtEightTen);
+    expect(results).toEqual([at("08:30"), at("09:30"), at("11:00"), at("11:30")]);
   });
 });
 
