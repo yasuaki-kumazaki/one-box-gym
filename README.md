@@ -67,7 +67,7 @@ All incoming requests are listed at http://127.0.0.1:4040.
 
 - [x] Project setup and CI
 - [x] Echo bot with signature verification
-- [ ] Booking core (double-booking prevention)
+- [x] Booking core (double-booking prevention)
 - [ ] Chat booking flow
 - [ ] Rich menu
 - [ ] LIFF pages
