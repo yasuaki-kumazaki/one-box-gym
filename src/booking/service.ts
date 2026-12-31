@@ -6,19 +6,24 @@ import { bookings, users } from "../db/schema.js";
 import { addMinutes } from "../lib/time.js";
 import { validateBooking, type BookingError } from "./validate.js";
 
-type CreateBookingResult =
-  | { ok: true; booking: typeof bookings.$inferSelect }
-  | { ok: false; error: BookingError | "SLOT_TAKEN" | "TOO_MANY_BOOKINGS" };
+export type Booking = typeof bookings.$inferSelect;
+
+type CreateError = BookingError | "SLOT_TAKEN" | "TOO_MANY_BOOKINGS" | "NO_SLOTS";
+
+type CreateBookingResult = { ok: true; booking: Booking } | { ok: false; error: CreateError };
+
+type CreateBookingsResult = { ok: true; bookings: Booking[] } | { ok: false; error: CreateError };
 
 type CancelBookingResult =
-  | { ok: true; booking: typeof bookings.$inferSelect }
-  | { ok: false; error: "NOT_FOUND" | "TOO_LATE" };
+  { ok: true; booking: Booking } | { ok: false; error: "NOT_FOUND" | "TOO_LATE" };
 
-function isOverlapError(error: unknown): boolean {
-  return (
-    error instanceof DrizzleQueryError &&
-    (error.cause as { code?: string } | undefined)?.code === "23P01"
-  );
+// 23P01: the time overlaps another booking.
+// 40P01: two requests for overlapping times blocked each other (deadlock).
+function isBookingConflict(error: unknown): boolean {
+  if (!(error instanceof DrizzleQueryError)) return false;
+
+  const code = (error.cause as { code?: string } | undefined)?.code;
+  return code === "23P01" || code === "40P01";
 }
 
 export async function createBooking(
@@ -27,10 +32,25 @@ export async function createBooking(
   endAt: Date,
   now: Date,
 ): Promise<CreateBookingResult> {
-  const validationError = validateBooking(startAt, endAt, now);
-  if (validationError) return { ok: false, error: validationError };
+  const result = await createBookings(userId, [{ startAt, endAt }], now);
+  if (!result.ok) return result;
 
-  const doorCode = randomInt(0, 10_000).toString().padStart(4, "0");
+  const [booking] = result.bookings;
+  if (!booking) throw new Error("Insert returned no row");
+  return { ok: true, booking };
+}
+
+export async function createBookings(
+  userId: string,
+  slots: { startAt: Date; endAt: Date }[],
+  now: Date,
+): Promise<CreateBookingsResult> {
+  if (slots.length === 0) return { ok: false, error: "NO_SLOTS" };
+
+  for (const slot of slots) {
+    const validationError = validateBooking(slot.startAt, slot.endAt, now);
+    if (validationError) return { ok: false, error: validationError };
+  }
 
   try {
     return await db.transaction(async (tx) => {
@@ -46,17 +66,22 @@ export async function createBooking(
         ),
       );
 
-      if (upcoming >= rules.maxUpcomingBookings) return { ok: false, error: "TOO_MANY_BOOKINGS" };
+      if (upcoming + slots.length > rules.maxUpcomingBookings)
+        return { ok: false, error: "TOO_MANY_BOOKINGS" };
 
-      const [booking] = await tx
-        .insert(bookings)
-        .values({ userId, startAt, endAt, doorCode })
-        .returning();
-      if (!booking) throw new Error("Insert returned no row");
-      return { ok: true, booking };
+      // Same order for everyone, so two requests are less likely to block each other.
+      const sorted = [...slots].sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+      const rows = sorted.map((slot) => ({
+        userId,
+        startAt: slot.startAt,
+        endAt: slot.endAt,
+        doorCode: randomInt(0, 10_000).toString().padStart(4, "0"),
+      }));
+      const created = await tx.insert(bookings).values(rows).returning();
+      return { ok: true, bookings: created };
     });
   } catch (error: unknown) {
-    if (isOverlapError(error)) return { ok: false, error: "SLOT_TAKEN" };
+    if (isBookingConflict(error)) return { ok: false, error: "SLOT_TAKEN" };
     throw error;
   }
 }

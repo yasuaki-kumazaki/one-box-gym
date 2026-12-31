@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   cancelBooking,
   createBooking,
+  createBookings,
   getAvailability,
   listUserBookings,
 } from "../src/booking/service.js";
@@ -151,6 +152,105 @@ describe("createBooking", () => {
     const rows = await db.select().from(bookings);
     expect(rows).toHaveLength(5);
     expect(rows.filter((r) => r.startAt > later)).toHaveLength(4);
+  });
+});
+
+describe("createBookings", () => {
+  const slots = [
+    { startAt: at("10:00"), endAt: at("11:00") },
+    { startAt: at("12:00"), endAt: at("13:00") },
+  ];
+
+  it("saves all bookings", async () => {
+    const result = await createBookings(userId, slots, now);
+    expect(result.ok).toBe(true);
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      userId,
+      startAt: at("10:00"),
+      endAt: at("11:00"),
+      status: "confirmed",
+    });
+    expect(rows[1]).toMatchObject({
+      userId,
+      startAt: at("12:00"),
+      endAt: at("13:00"),
+      status: "confirmed",
+    });
+  });
+
+  it("saves nothing when one time is already taken", async () => {
+    await createBooking(userId, at("12:00"), at("13:00"), now);
+
+    const result = await createBookings(userId, slots, now);
+    expect(result).toEqual({ ok: false, error: "SLOT_TAKEN" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(1);
+  });
+
+  it("saves nothing when one time is invalid", async () => {
+    const slotsWithInvalidTime = [
+      { startAt: at("10:00"), endAt: at("11:00") },
+      { startAt: at("12:10"), endAt: at("13:00") },
+    ];
+
+    const result = await createBookings(userId, slotsWithInvalidTime, now);
+    expect(result).toEqual({ ok: false, error: "NOT_ON_SLOT" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("saves nothing when two of the new bookings overlap", async () => {
+    const slotsWithOverlap = [
+      { startAt: at("10:00"), endAt: at("11:00") },
+      { startAt: at("10:30"), endAt: at("11:30") },
+    ];
+
+    const result = await createBookings(userId, slotsWithOverlap, now);
+    expect(result).toEqual({ ok: false, error: "SLOT_TAKEN" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("allows new bookings up to the limit", async () => {
+    await createBookings(userId, slots, now);
+    const newSlots = [
+      { startAt: at("13:00"), endAt: at("14:00") },
+      { startAt: at("14:00"), endAt: at("15:00") },
+    ];
+
+    const result = await createBookings(userId, newSlots, now);
+    expect(result.ok).toBe(true);
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(4);
+  });
+  it("saves nothing when the new bookings would exceed the limit", async () => {
+    const threeSlots = [...slots, { startAt: at("13:00"), endAt: at("14:00") }];
+    await createBookings(userId, threeSlots, now);
+
+    const newSlots = [
+      { startAt: at("14:00"), endAt: at("15:00") },
+      { startAt: at("15:00"), endAt: at("16:00") },
+    ];
+
+    const result = await createBookings(userId, newSlots, now);
+    expect(result).toEqual({ ok: false, error: "TOO_MANY_BOOKINGS" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(3);
+  });
+  it("rejects an empty list", async () => {
+    const result = await createBookings(userId, [], now);
+    expect(result).toEqual({ ok: false, error: "NO_SLOTS" });
+
+    const rows = await db.select().from(bookings);
+    expect(rows).toHaveLength(0);
   });
 });
 
