@@ -15,6 +15,13 @@
       "when": 1798463140314,
       "tag": "0001_no_overlapping_bookings",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798695250157,
+      "tag": "0002_curly_smiling_tiger",
+      "breakpoints": true
     }
   ]
 }

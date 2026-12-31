@@ -432,3 +432,14 @@ describe("getAvailability", () => {
     expect(results).toEqual([at("08:30"), at("09:30")]);
   });
 });
+
+describe("bookings table", () => {
+  it("rejects a booking with no length", async () => {
+    // Skips createBooking on purpose, to test the database check itself.
+    await expect(
+      db
+        .insert(bookings)
+        .values({ userId, startAt: at("10:00"), endAt: at("10:00"), doorCode: "1234" }),
+    ).rejects.toMatchObject({ cause: { code: "23514" } });
+  });
+});
