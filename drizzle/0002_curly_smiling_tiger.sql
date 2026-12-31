@@ -1,0 +1,1 @@
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_end_after_start" CHECK ("bookings"."end_at" > "bookings"."start_at");
